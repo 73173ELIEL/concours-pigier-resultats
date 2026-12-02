@@ -1,0 +1,13 @@
+# Éditeurs / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Configuration locale (si vous créez un config.local.php)
+config.local.php
+.env
+
+# Fichiers personnels
+*.txt
+!LICENSE.txt
