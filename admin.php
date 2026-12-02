@@ -1,146 +1,106 @@
 <?php
-require __DIR__ . '/includes/bootstrap.php';
-require_admin();
+session_start();
+// Sécurité obligatoire tout en haut
+if (!isset($_SESSION['admin'])) { 
+    header('Location: premierepage.php'); 
+    exit; 
+}
 
-$regles = $config['concours'];
-$moy    = sql_moyenne($regles);
-$seuil  = (float) $regles['seuil_admission'];
+require('connexion.php');
 
-$stats = $cnx->query("
-    SELECT
-        (SELECT COUNT(*) FROM candidats)                                  AS total,
-        (SELECT COUNT(*) FROM notes)                                      AS notes,
-        (SELECT COUNT(*) FROM notes n WHERE $moy >= $seuil)               AS admis,
-        (SELECT ROUND(AVG($moy), 2) FROM notes n)                         AS moyenne,
-        (SELECT ROUND(MAX($moy), 2) FROM notes n)                         AS meilleure
-")->fetch();
+// Candidats enregistrés
+$req1 = $cnx->query("SELECT * FROM candidtas");
+$total_candidats = $req1->rowCount();
 
-$total     = (int) $stats['total'];
-$avecNotes = (int) $stats['notes'];
-$admis     = (int) $stats['admis'];
-$refuses   = $avecNotes - $admis;
-$sansNotes = $total - $avecNotes;
-$taux      = $avecNotes > 0 ? round($admis / $avecNotes * 100) : 0;
+// Notes saisies = nombre de CANDIDATS distincts ayant au moins une note
+$req2 = $cnx->query("SELECT COUNT(DISTINCT MatCandidat) AS nb FROM note");
+$row2 = $req2->fetch(PDO::FETCH_ASSOC);
+$total_notes = $row2['nb'];
 
-// Répartition par filière
-$parFiliere = $cnx->query("
-    SELECT c.filiere,
-           COUNT(*) AS inscrits,
-           COUNT(n.matricule) AS notes,
-           SUM(CASE WHEN n.matricule IS NOT NULL AND $moy >= $seuil THEN 1 ELSE 0 END) AS admis
-    FROM candidats c
-    LEFT JOIN notes n ON n.matricule = c.matricule
-    GROUP BY c.filiere
-    ORDER BY c.filiere
-")->fetchAll();
-
-$pageTitle  = 'Tableau de bord';
-$activePage = 'admin';
-require __DIR__ . '/includes/header.php';
+// Admis : candidats distincts avec moyenne >= 10
+$req3 = $cnx->query("
+    SELECT COUNT(DISTINCT MatCandidat) AS nb FROM note
+    WHERE (
+        ((infoecritNote + infooralNote) / 2 * 2)
+        +
+        ((AnglecritNote + AngloralNote) / 2)
+    ) / 3 >= 10
+");
+$row3 = $req3->fetch(PDO::FETCH_ASSOC);
+$total_admis = $row3['nb'];
 ?>
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Tableau de bord — Admin</title>
+    <link rel="stylesheet" href="bootstrap.min.css" type="text/css">
+</head>
+<body class="bg-light">
 
-<div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-4">
-    <div>
-        <h1 class="h3 fw-bold text-brand mb-0">Tableau de bord</h1>
-        <p class="text-body-secondary mb-0">Session <?= e($regles['annee']) ?> · seuil d'admission <?= e($seuil) ?>/20</p>
-    </div>
-    <a href="candidat_form.php" class="btn btn-brand">+ Nouveau candidat</a>
-</div>
+<nav class="navbar navbar-dark bg-primary px-4 shadow-sm">
+    <span class="navbar-brand fw-bold fs-5">🎓 PIGIER CI — Administration</span>
+    <a href="sortie.php" class="btn btn-outline-light btn-sm">Déconnexion</a>
+</nav>
 
-<div class="row g-3 mb-4">
-    <div class="col-6 col-lg-3">
-        <div class="card stat-card shadow-sm h-100"><div class="card-body">
-            <div class="stat-value text-primary"><?= $total ?></div>
-            <div class="text-body-secondary fw-semibold">Candidats inscrits</div>
-        </div></div>
-    </div>
-    <div class="col-6 col-lg-3">
-        <div class="card stat-card warning shadow-sm h-100"><div class="card-body">
-            <div class="stat-value text-warning"><?= $avecNotes ?></div>
-            <div class="text-body-secondary fw-semibold">Notes saisies</div>
-            <?php if ($sansNotes > 0): ?>
-                <a href="notes.php" class="small"><?= $sansNotes ?> en attente →</a>
-            <?php endif; ?>
-        </div></div>
-    </div>
-    <div class="col-6 col-lg-3">
-        <div class="card stat-card success shadow-sm h-100"><div class="card-body">
-            <div class="stat-value text-success"><?= $admis ?></div>
-            <div class="text-body-secondary fw-semibold">Admis (<?= $taux ?> %)</div>
-        </div></div>
-    </div>
-    <div class="col-6 col-lg-3">
-        <div class="card stat-card danger shadow-sm h-100"><div class="card-body">
-            <div class="stat-value text-danger"><?= $refuses ?></div>
-            <div class="text-body-secondary fw-semibold">Refusés</div>
-        </div></div>
-    </div>
-</div>
+<div class="container mt-5">
 
-<div class="row g-4 mb-4">
-    <div class="col-lg-7">
-        <div class="card shadow-sm border-0 h-100">
-            <div class="card-header bg-body fw-semibold">Répartition par filière</div>
-            <div class="card-body">
-                <?php if (!$parFiliere): ?>
-                    <p class="text-body-secondary mb-0">Aucun candidat inscrit pour le moment.</p>
-                <?php endif; ?>
-                <?php foreach ($parFiliere as $f):
-                    $pct = $f['notes'] > 0 ? round($f['admis'] / $f['notes'] * 100) : 0; ?>
-                    <div class="mb-3">
-                        <div class="d-flex justify-content-between small mb-1">
-                            <span class="fw-semibold"><?= e($regles['filieres'][$f['filiere']] ?? $f['filiere']) ?></span>
-                            <span class="text-body-secondary"><?= (int) $f['admis'] ?> admis / <?= (int) $f['notes'] ?> évalués · <?= (int) $f['inscrits'] ?> inscrits</span>
-                        </div>
-                        <div class="progress progress-thin" role="progressbar" aria-label="Taux de réussite <?= e($f['filiere']) ?>"
-                             aria-valuenow="<?= $pct ?>" aria-valuemin="0" aria-valuemax="100">
-                            <div class="progress-bar bg-success" style="width: <?= $pct ?>%"></div>
-                        </div>
-                    </div>
-                <?php endforeach; ?>
+    <div class="mb-4">
+        <h4 class="fw-bold text-primary">Tableau de bord</h4>
+        <p class="text-muted">Bienvenue, Administrateur</p>
+    </div>
+
+    <div class="row text-center mb-5">
+        <div class="col-4">
+            <div class="card p-3 shadow-sm">
+                <div class="fs-1 fw-bold text-primary"><?= $total_candidats ?></div>
+                <p class="text-muted mb-0 fw-semibold">Candidats enregistrés</p>
+            </div>
+        </div>
+        <div class="col-4">
+            <div class="card p-3 shadow-sm">
+                <div class="fs-1 fw-bold text-warning"><?= $total_notes ?></div>
+                <p class="text-muted mb-0 fw-semibold">Notes saisies</p>
+            </div>
+        </div>
+        <div class="col-4">
+            <div class="card p-3 shadow-sm">
+                <div class="fs-1 fw-bold text-success"><?= $total_admis ?></div>
+                <p class="text-muted mb-0 fw-semibold">Admis (moy ≥ 10)</p>
             </div>
         </div>
     </div>
-    <div class="col-lg-5">
-        <div class="card shadow-sm border-0 h-100">
-            <div class="card-header bg-body fw-semibold">Indicateurs</div>
-            <ul class="list-group list-group-flush">
-                <li class="list-group-item d-flex justify-content-between">
-                    <span>Moyenne générale du concours</span>
-                    <strong><?= $stats['moyenne'] !== null ? fmt_note($stats['moyenne']) : '—' ?></strong>
-                </li>
-                <li class="list-group-item d-flex justify-content-between">
-                    <span>Meilleure moyenne</span>
-                    <strong><?= $stats['meilleure'] !== null ? fmt_note($stats['meilleure']) : '—' ?></strong>
-                </li>
-                <li class="list-group-item d-flex justify-content-between">
-                    <span>Coefficients</span>
-                    <strong>Info ×<?= (int) $regles['coef_info'] ?> · Anglais ×<?= (int) $regles['coef_anglais'] ?></strong>
-                </li>
-            </ul>
+
+    <div class="row g-4">
+        <div class="col-md-4">
+            <div class="card border-0 shadow-sm text-center p-4">
+                <div class="fs-1 mb-2">👤</div>
+                <h5 class="fw-bold text-primary">Nouveau Candidat</h5>
+                <p class="text-muted small">Enregistrer un candidat au concours</p>
+                <a href="ajoutcandidat.php" class="btn btn-primary btn-sm">Accéder</a>
+            </div>
+        </div>
+
+        <div class="col-md-4">
+            <div class="card border-0 shadow-sm text-center p-4">
+                <div class="fs-1 mb-2">📝</div>
+                <h5 class="fw-bold text-primary">Saisie des Notes</h5>
+                <p class="text-muted small">Saisir les notes d'informatique et d'anglais</p>
+                <a href="saisiedenote.php" class="btn btn-primary btn-sm">Accéder</a>
+            </div>
+        </div>
+
+        <div class="col-md-4">
+            <div class="card border-0 shadow-sm text-center p-4">
+                <div class="fs-1 mb-2">⚙️</div>
+                <h5 class="fw-bold text-primary">Gestion Candidats</h5>
+                <p class="text-muted small">Modifier ou supprimer un candidat inscrit</p>
+                <a href="listecandidats.php" class="btn btn-warning btn-sm text-dark fw-bold">Modifier / Supprimer</a>
+            </div>
         </div>
     </div>
+
 </div>
 
-<div class="row g-3">
-    <?php
-    $actions = [
-        ['candidat_form.php', '👤', 'Nouveau candidat', 'Inscrire un candidat au concours'],
-        ['notes.php', '📝', 'Saisie des notes', 'Saisir ou corriger les notes d\'informatique et d\'anglais'],
-        ['candidats.php', '🗂️', 'Gestion des candidats', 'Rechercher, modifier ou supprimer un candidat'],
-        ['resultats.php', '🏆', 'Résultats & classement', 'Classement général, export CSV et impression'],
-    ];
-    foreach ($actions as [$href, $icon, $title, $desc]): ?>
-        <div class="col-sm-6 col-lg-3">
-            <a href="<?= $href ?>" class="card action-card shadow-sm border-0 h-100 text-decoration-none text-reset">
-                <div class="card-body text-center">
-                    <div class="action-icon mb-2"><?= $icon ?></div>
-                    <h2 class="h6 fw-bold text-brand"><?= e($title) ?></h2>
-                    <p class="small text-body-secondary mb-0"><?= e($desc) ?></p>
-                </div>
-            </a>
-        </div>
-    <?php endforeach; ?>
-</div>
-
-<?php require __DIR__ . '/includes/footer.php'; ?>
+</body>
+</html>

@@ -1,61 +1,88 @@
 <?php
-require __DIR__ . '/includes/bootstrap.php';
-$mat = require_candidat();
+session_start();
+require('connexion.php');
 
-$regles = $config['concours'];
+// Sécurité : Vérifier si le candidat est bien passé par la page de connexion
+if (!isset($_SESSION['matricule'])) {
+    header('Location: admin.php');
+    exit;
+}
 
-$stmt = $cnx->prepare('SELECT c.*, n.info_ecrit, n.info_oral, n.anglais_ecrit, n.anglais_oral, n.matricule AS a_notes
-                       FROM candidats c LEFT JOIN notes n ON n.matricule = c.matricule
-                       WHERE c.matricule = ?');
+$mat = $_SESSION['matricule'];
+
+// Récupération des infos du candidat et de ses notes
+// On fait une jointure entre 'candidtas' et 'note' sur MatCandidat
+$sql = "SELECT * FROM candidtas 
+        INNER JOIN note ON candidtas.MatCandidat = note.MatCandidat 
+        WHERE candidtas.MatCandidat = ?";
+$stmt = $cnx->prepare($sql);
 $stmt->execute([$mat]);
 $data = $stmt->fetch();
 
 if (!$data) {
-    // Le candidat a été supprimé entre-temps
-    redirect('logout.php');
+    echo "<div style='text-align:center; margin-top:50px;'>
+            <h3>Aucun résultat trouvé pour le matricule : " . htmlspecialchars($mat) . "</h3>
+            <a href='premierepage.php'>Retour</a>
+          </div>";
+    exit;
 }
 
-$m = $data['a_notes'] ? calculer_moyennes($data, $regles) : null;
+// --- LOGIQUE DE CALCUL (Selon document 334397.jpg) ---
+
+// 1. Moyenne Informatique = (Ecrit + Oral) / 2
+$moyInfo = ($data['infoecritNote'] + $data['infooralNote']) / 2;
+
+// 2. Moyenne Anglais = (Ecrit + Oral) / 2
+$moyAng  = ($data['AnglecritNote'] + $data['AngloralNote']) / 2;
+
+// 3. Moyenne Générale = (Moyenne Info * 2 + Moyenne Anglais) / 3
+$moyenneGenerale = (($moyInfo * 2) + $moyAng) / 3;
+
+// Détermination du statut
+$estAdmis = ($moyenneGenerale >= 10);
 ?>
+
 <!DOCTYPE html>
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Mon résultat — Concours PIGIER CI</title>
-    <link rel="stylesheet" href="assets/css/bootstrap.min.css">
-    <link rel="stylesheet" href="assets/css/style.css">
+    <title>Mon Résultat — Pigier CI</title>
+    <link rel="stylesheet" href="bootstrap.min.css" type="text/css">
 </head>
-<body class="login-hero min-vh-100 d-flex align-items-center justify-content-center p-3">
+<body class="bg-light d-flex align-items-center justify-content-center min-vh-100">
 
-<div class="card shadow-lg border-0 rounded-4 w-100" style="max-width: 500px;">
-    <div class="card-header bg-body border-0 pt-4 text-center">
-        <p class="text-body-secondary mb-1 font-monospace"><?= e($data['matricule']) ?> · <?= e($data['filiere']) ?></p>
-        <h1 class="h4 fw-bold text-brand mb-0"><?= e($data['nom'] . ' ' . $data['prenoms']) ?></h1>
+<div class="card shadow-lg border-0 rounded-4" style="width:100%; max-width:500px;">
+    <div class="card-header bg-white border-0 pt-4 text-center">
+        <h5 class="text-muted mb-1">Candidat : <?= htmlspecialchars($data['MatCandidat']) ?></h5>
+        <h4 class="fw-bold text-primary"><?= htmlspecialchars($data['NomCandidat'] . ' ' . $data['PrenCandidat']) ?></h4>
     </div>
 
-    <div class="card-body p-4 p-sm-5 text-center">
-        <?php if ($m === null): ?>
-            <div class="result-emoji mb-3">⏳</div>
-            <h2 class="h3 fw-bold text-warning">Résultat en attente</h2>
-            <p class="text-body-secondary mb-0">Vos notes n'ont pas encore été publiées. Revenez plus tard.</p>
-        <?php elseif ($m['admis']): ?>
-            <div class="result-emoji mb-3">🎉</div>
-            <h2 class="h2 fw-bold text-success">ADMIS(E)</h2>
-            <p class="text-body-secondary mb-0">Félicitations ! Vous avez réussi le concours d'entrée.</p>
-        <?php else: ?>
-            <div class="result-emoji mb-3">😞</div>
-            <h2 class="h2 fw-bold text-danger">REFUSÉ(E)</h2>
-            <p class="text-body-secondary">Votre moyenne est inférieure à <?= e($regles['seuil_admission']) ?>/20.</p>
-            <a href="releve.php" class="btn btn-outline-danger px-4 mt-2">Consulter mon relevé de notes</a>
-        <?php endif; ?>
+    <div class="card-body p-5 text-center">
+        <div class="mb-4">
+            <?php if ($estAdmis): ?>
+                <!-- Cas d'admission : On ne montre pas les notes -->
+                <div class="display-1 mb-3">🎉</div>
+                <h2 class="text-success fw-bold">ADMIS(E)</h2>
+                <p class="text-muted">Félicitations ! Vous avez réussi le concours.</p>
+            <?php else: ?>
+                <!-- Cas de refus : Un lien devient visible pour voir les notes -->
+                <div class="display-1 mb-3">😞</div>
+                <h2 class="text-danger fw-bold">REFUSÉ(E)</h2>
+                <p class="text-muted">Malheureusement, votre moyenne est insuffisante.</p>
+                
+                <div class="mt-4">
+                    <a href="detailsnote.php" class="btn btn-outline-danger px-4">
+                        Consulter mes notes
+                    </a>
+                </div>
+            <?php endif; ?>
+        </div>
     </div>
 
-    <div class="card-footer bg-body-tertiary border-0 py-3 text-center">
-        <form method="post" action="logout.php" class="d-inline">
-            <?= csrf_field() ?>
-            <button class="btn btn-link btn-sm text-secondary text-decoration-none">Quitter la session</button>
-        </form>
+    <div class="card-footer bg-light border-0 py-3 text-center">
+        <a href="sortie.php" class="text-decoration-none text-secondary small">
+            Quitter la session
+        </a>
     </div>
 </div>
 
